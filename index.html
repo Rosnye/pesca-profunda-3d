@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Pesca Profunda 3D</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#1d6fa8">
+<link rel="stylesheet" href="comun.css">
+<style>
+  :root{--principal:#4fd0ff;--sombra:#1a6f99} body{background:#04182e} #escena{background:#3fb6e8}
+  .lista{display:flex;flex-direction:column;gap:6px;width:100%;max-width:300px;max-height:34vh;overflow:auto}
+  .fila{display:flex;justify-content:space-between;background:rgba(0,0,0,.3);border-radius:12px;padding:8px 12px;font-weight:800;font-size:15px}
+  .fila b{color:var(--oro)}
+  .mejora{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 10px;background:rgba(255,255,255,.08);border-radius:16px;padding:10px 12px;width:100%;max-width:310px;text-align:left}
+  .mejora strong{font-size:17px} .mejora small{grid-column:1;opacity:.8;font-size:13px;font-weight:700}
+  .mejora button{grid-row:1/3;grid-column:2;background:var(--oro);padding:10px 12px;font-size:15px;box-shadow:0 4px 0 #a8750a;min-width:86px}
+  .mejora button:disabled{opacity:.4}
+  .barras{display:flex;gap:3px;margin-top:2px} .barras i{width:16px;height:6px;border-radius:3px;background:rgba(255,255,255,.2)} .barras i.on{background:var(--principal)}
+</style>
+</head>
+<body>
+<div id="escena">
+  <canvas id="lienzo3d"></canvas>
+  <canvas id="lienzo" aria-label="Área de juego"></canvas>
+  <div id="hud" class="oculto">
+    <div><div class="marcador" id="prof">0 m</div><div class="sub" id="capt">🐟 0/4</div></div>
+    <div class="iconos"><button class="icono btnSonido"></button></div>
+  </div>
+  <div id="menu" class="capa">
+    <button class="icono btnSonido esquina"></button>
+    <h1>PESCA<span>PROFUNDA 3D</span></h1>
+    <div class="hueco"></div>
+    <button class="btn" id="btnJugar">PESCAR</button>
+    <button class="btn sec" id="btnTienda">Mejoras</button>
+    <div class="datos"><div class="dato">Monedas <b class="monedas">0</b></div><div class="dato">Récord <b id="menuRecord">0 m</b></div></div>
+    <p class="ayuda">Al bajar, mueve el dedo para esquivar peces. Al subir, ¡atrapa todos los que puedas! Cuidado con las medusas.</p>
+    <a class="portal" href="https://rosnye.github.io/juegos-3d/">← Más juegos 3D</a>
+  </div>
+  <div id="resumen" class="capa velo oculto">
+    <h2 id="resTitulo">¡Buena pesca!</h2>
+    <div class="puntaje" id="resTotal">+0</div>
+    <div id="nuevoRecord" class="record oculto">¡NUEVA PROFUNDIDAD!</div>
+    <div class="lista" id="resLista"></div>
+    <button class="btn" id="btnOtra">PESCAR OTRA VEZ</button>
+    <button class="btn sec" id="btnMejoras">Mejoras</button>
+  </div>
+  <div id="tienda" class="capa velo oculto">
+    <h2>Mejoras</h2>
+    <div class="dato">Monedas <b class="monedas">0</b></div>
+    <div id="mejoras" style="display:flex;flex-direction:column;gap:10px;align-items:center;width:100%"></div>
+    <button class="btn" id="btnPescarTienda">PESCAR</button>
+    <button class="btn sec" id="btnVolver">Menú</button>
+  </div>
+</div>
+<script src="comun.js"></script>
+<script type="module">
+import { THREE, crearMundo, malla, mat } from './comun3d.js';
+const datos = guardado('pescaProfunda3d.v1', {monedas:0, hilo:0, red:0, coraza:0, record:0, mudo:false});
+conectarSonido(datos);
+const L = prepararLienzo(), ctx = L.ctx, W = L.W;
+const M = crearMundo(L, {fondo:'#3fb6e8', fov:36, ambiente:1.6, sol:2.2, dirSol:[3, 14, 10], niebla:[60, 400]});
+const S = M.S, PXM = 10;
+const MEJORAS = [
+  {id:'hilo', n:'Hilo más largo', d:v => `Llega a ${v} m`, valores:[60,110,170,240,320,420], costos:[20,60,140,280,480]},
+  {id:'red', n:'Red más grande', d:v => `Hasta ${v} peces`, valores:[4,6,8,11,15,20], costos:[20,55,130,260,440]},
+  {id:'coraza', n:'Coraza', d:v => v ? `Aguanta ${v} choque${v>1?'s':''} al bajar` : 'Sin protección', valores:[0,1,2,3], costos:[40,150,350]}
+];
+const valor = id => MEJORAS.find(x => x.id === id).valores[datos[id]];
+const ESPECIES = [
+  {n:'Sardina', min:0, max:90, val:1, c:'#a9dcff', t:11, v:[45,85]},
+  {n:'Pez payaso', min:14, max:140, val:3, c:'#ff8c3a', t:12, v:[50,90], rayas:true},
+  {n:'Pez globo', min:45, max:210, val:6, c:'#ffd23f', t:15, v:[25,45], globo:true},
+  {n:'Atún', min:85, max:290, val:10, c:'#5a7fc2', t:20, v:[90,140]},
+  {n:'Pez linterna', min:150, max:420, val:18, c:'#3dd6c6', t:13, v:[40,70], luz:true},
+  {n:'Pulpo', min:205, max:460, val:30, c:'#ff5a8a', t:17, v:[30,50], pulpo:true},
+  {n:'Rape', min:285, max:520, val:50, c:'#8a5ab8', t:22, v:[25,40], luz:true},
+  {n:'Calamar gigante', min:365, max:700, val:90, c:'#ff3b5c', t:27, v:[20,35], pulpo:true}
+];
+const MEDUSA = {n:'Medusa', medusa:true, c:'#ff9ad5', t:14, v:[15,30]};
+const AGUA = [[0,'#3fb6e8'],[60,'#1d6fa8'],[150,'#0d3a6b'],[280,'#071c3d'],[450,'#02060f']];
+let J, reloj = 0, arrastre = null;
+function agua(m){
+  m = Math.max(0, m);
+  for (let i = AGUA.length - 1; i >= 0; i--) if (m >= AGUA[i][0]) {
+    const a = AGUA[i], b = AGUA[Math.min(i+1, AGUA.length-1)];
+    return a === b ? a[1] : mezcla(a[1], b[1], (m - a[0])/(b[0] - a[0]));
+  }
+}
+const aHex = c => c.startsWith('#') ? c : '#' + c.match(/\d+/g).map(v => (+v).toString(16).padStart(2, '0')).join('');
+
+// ── Escena: cielo, superficie, barco, hilo, anzuelo ──
+const cielo = new THREE.Mesh(new THREE.PlaneGeometry(200, 60), new THREE.MeshBasicMaterial({color:'#9ddcff', fog:false}));
+cielo.position.set(0, 30, -6); M.scene.add(cielo);
+const solM = new THREE.Mesh(new THREE.SphereGeometry(1.6, 20, 16), new THREE.MeshBasicMaterial({color:'#fff3a0', fog:false})); solM.position.set(6, 9, -5.5); M.scene.add(solM);
+const superficie = new THREE.Mesh(new THREE.BoxGeometry(60, .25, 14), new THREE.MeshStandardMaterial({color:'#7fd6ff', transparent:true, opacity:.55, roughness:.15}));
+superficie.position.set(0, -.12, -3); M.scene.add(superficie);
+const barco = new THREE.Group();
+const casco = malla(new THREE.BoxGeometry(5, 1, 2.2), mat('#8b4a2b')); casco.position.y = .2;
+const borde = malla(new THREE.BoxGeometry(5.2, .2, 2.4), mat('#fff6e0')); borde.position.y = .75;
+const cuerpoP = malla(new THREE.CylinderGeometry(.35, .4, .9, 10), mat('#4dabff')); cuerpoP.position.set(-.8, 1.3, 0);
+const cabeza = malla(new THREE.SphereGeometry(.38, 14, 12), mat('#ffd8b0')); cabeza.position.set(-.8, 2.05, 0);
+const sombrero = malla(new THREE.CylinderGeometry(.55, .55, .12, 14), mat('#ffd23f')); sombrero.position.set(-.8, 2.38, 0);
+const copa = malla(new THREE.CylinderGeometry(.3, .32, .3, 14), mat('#ffd23f')); copa.position.set(-.8, 2.55, 0);
+const cana = malla(new THREE.CylinderGeometry(.04, .05, 3.2, 6), mat('#5a3a22')); cana.position.set(.3, 2.5, 0); cana.rotation.z = -.75;
+barco.add(casco, borde, cuerpoP, cabeza, sombrero, copa, cana); M.scene.add(barco);
+const punta = new THREE.Vector3(1.45, 3.6, 0);
+const hilo = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({color:'#ffffff', transparent:true, opacity:.8}));
+M.scene.add(hilo);
+const anzuelo = new THREE.Group();
+const vara = malla(new THREE.CylinderGeometry(.04, .04, .8, 6), mat('#d8dde8', {metalness:.8, roughness:.2})); vara.position.y = .3;
+const curva = malla(new THREE.TorusGeometry(.25, .05, 6, 14, Math.PI*1.2), mat('#d8dde8', {metalness:.8, roughness:.2})); curva.position.set(-.25, -.1, 0); curva.rotation.z = Math.PI;
+const escudo = new THREE.Mesh(new THREE.SphereGeometry(.9, 16, 12), new THREE.MeshBasicMaterial({color:'#7fe3ff', transparent:true, opacity:.25}));
+anzuelo.add(vara, curva, escudo); M.scene.add(anzuelo);
+const linterna = new THREE.PointLight('#cfefff', 0, 14, 1.4); anzuelo.add(linterna);
+const limite = new THREE.Mesh(new THREE.BoxGeometry(30, .08, .08), new THREE.MeshBasicMaterial({color:'#ff4d6d'})); M.scene.add(limite);
+
+// ── Peces 3D ──
+const geoS = new THREE.SphereGeometry(1, 16, 12), geoCono = new THREE.ConeGeometry(1, 1, 8);
+function mallaPez(e){
+  const g = new THREE.Group(), t = e.t/S, cm = new THREE.MeshStandardMaterial({color:e.c, roughness:.4, emissive:e.c, emissiveIntensity:e.luz ? .25 : .05});
+  if (e.medusa) {
+    const dom = new THREE.Mesh(new THREE.SphereGeometry(t, 16, 10, 0, Math.PI*2, 0, Math.PI/2), new THREE.MeshStandardMaterial({color:e.c, transparent:true, opacity:.75, emissive:e.c, emissiveIntensity:.4, side:THREE.DoubleSide}));
+    g.add(dom);
+    for (let k=0;k<5;k++) { const te = new THREE.Mesh(new THREE.CylinderGeometry(.02, .02, t*1.6, 4), mat(e.c)); te.position.set((k - 2)*t*.35, -t*.8, 0); g.add(te); }
+    g.userData.medusa = true; return g;
+  }
+  if (e.pulpo) {
+    const cab = malla(geoS, cm); cab.scale.set(t*.8, t*.85, t*.7); g.add(cab);
+    for (let k=0;k<5;k++) { const te = malla(new THREE.CylinderGeometry(t*.12, t*.05, t*1.3, 6), cm); te.position.set((k - 2)*t*.3, -t*1.1, 0); te.rotation.z = (k - 2)*.25; g.add(te); }
+  } else if (e.globo) {
+    const c = malla(geoS, cm); c.scale.setScalar(t); g.add(c);
+    for (let k=0;k<10;k++) { const a = k*Math.PI/5, p = malla(geoCono, mat('#b08a10')); p.scale.set(t*.1, t*.35, t*.1); p.position.set(Math.cos(a)*t, Math.sin(a)*t, 0); p.rotation.z = a - Math.PI/2; g.add(p); }
+  } else {
+    const c = malla(geoS, cm); c.scale.set(t, t*.58, t*.42); g.add(c);
+    const cola = malla(geoCono, cm); cola.scale.set(t*.5, t*.7, t*.15); cola.position.x = -t*1.15; cola.rotation.z = Math.PI/2; g.add(cola);
+    const aleta = malla(geoCono, cm); aleta.scale.set(t*.3, t*.45, t*.08); aleta.position.set(-t*.1, t*.55, 0); g.add(aleta);
+    if (e.rayas) for (const x of [-.1, .45]) { const r = malla(geoS, mat('#ffffff')); r.scale.set(t*.1, t*.55, t*.44); r.position.x = x*t; g.add(r); }
+  }
+  for (const s of [-1, 1]) { const o = new THREE.Mesh(geoS, mat('#ffffff')); o.scale.setScalar(t*.17); o.position.set(t*.55, t*.12, s*t*.32); const p = new THREE.Mesh(geoS, mat('#1b1230')); p.scale.setScalar(t*.09); p.position.set(t*.66, t*.12, s*t*.38); g.add(o, p); }
+  if (e.luz) {
+    const palo = new THREE.Mesh(new THREE.CylinderGeometry(.02, .02, t*1.1, 4), mat(e.c)); palo.position.set(t*.7, t*.85, 0); palo.rotation.z = -.6; g.add(palo);
+    const bulbo = new THREE.Mesh(geoS, new THREE.MeshBasicMaterial({color:'#fffbb0', fog:false})); bulbo.scale.setScalar(t*.22); bulbo.position.set(t*1.05, t*1.3, 0); g.add(bulbo);
+  }
+  return g;
+}
+
+function nueva(estado){
+  if (J) for (const p of J.peces) M.scene.remove(p.mesh);
+  const max = valor('hilo')*PXM;
+  J = {estado, x:W/2, xObj:W/2, y:0, vel:0, max, peces:[], capturas:[], escudos:valor('coraza'), cap:valor('red'), profMax:0, pausa:0, camY:-L.VH*.45, volando:[], t:0};
+  for (let y = 130; y < max + 400; y += azar(36, 58)) {
+    const m = y/PXM;
+    let e;
+    if (m > 35 && Math.random() < .14) e = MEDUSA;
+    else { const op = ESPECIES.filter(s => m >= s.min && m <= s.max); e = op.length > 2 && Math.random() < .55 ? op[op.length - 1 - Math.floor(Math.random()*2)] : elegir(op); }
+    const p = {e, x:azar(20, W - 20), y, dir:Math.random() < .5 ? -1 : 1, v:azar(...e.v), fase:azar(0, 7), golpe:0, z:azar(-1.2, .6)};
+    p.mesh = mallaPez(e); M.scene.add(p.mesh); J.peces.push(p);
+  }
+}
+function demo(){ nueva('menu'); arrastre = null; $('hud').classList.add('oculto'); refrescar(); mostrarCapa('menu'); }
+function refrescar(){ document.querySelectorAll('.monedas').forEach(e => e.textContent = datos.monedas); $('menuRecord').textContent = datos.record + ' m'; }
+function jugar(){
+  activarAudio(); M.limpiar(); nueva('bajando'); arrastre = null;
+  $('hud').classList.remove('oculto'); hud(); mostrarCapa(null);
+  tono(500, 200, .3, 'sine', .15); ruidoSonido(.3, .15, 600);
+}
+function hud(){
+  $('prof').textContent = Math.max(0, Math.floor(J.y/PXM)) + ' m';
+  $('capt').textContent = '🐟 ' + J.capturas.length + '/' + J.cap + (J.estado === 'bajando' && J.escudos ? '  🛡️' + J.escudos : '');
+}
+function empezarSubida(){ J.estado = 'pausa'; J.pausa = .5; tono(300, 600, .25, 'triangle', .12); }
+function llegar(){
+  J.estado = 'superficie'; J.t = 0;
+  J.volando = J.capturas.map((p, i) => ({p, x:J.x, y:-10, vx:azar(-120, 120), vy:azar(-650, -450), rot:0}));
+  ruidoSonido(.4, .2, 800);
+  J.capturas.forEach((p, i) => tono(700 + i*40, 900 + i*40, .08, 'square', .05, .25 + i*.06));
+}
+function resumen(){
+  J.estado = 'resumen';
+  const conteo = new Map();
+  for (const p of J.capturas) conteo.set(p.e, (conteo.get(p.e) || 0) + 1);
+  let total = 0;
+  const lista = $('resLista'); lista.textContent = '';
+  const fila = (k, v) => { const f = document.createElement('div'), b = document.createElement('b'); f.className = 'fila'; f.append(k); b.textContent = v; f.append(b); lista.append(f); };
+  for (const [e, n] of conteo) { total += e.val*n; fila(`${e.n} ×${n}`, '+' + e.val*n); }
+  const prof = Math.floor(J.profMax/PXM), nuevo = prof > datos.record;
+  fila('Profundidad', prof + ' m');
+  if (nuevo) datos.record = prof;
+  datos.monedas += total; datos.guardar(); refrescar();
+  $('resTitulo').textContent = J.capturas.length === 0 ? 'Nada esta vez…' : J.capturas.length >= J.cap ? '¡Red llena!' : '¡Buena pesca!';
+  $('resTotal').textContent = '+' + total;
+  $('nuevoRecord').classList.toggle('oculto', !nuevo);
+  $('hud').classList.add('oculto'); mostrarCapa('resumen');
+}
+function tienda(){
+  const c = $('mejoras'); c.textContent = '';
+  for (const m of MEJORAS) {
+    const nivel = datos[m.id], max = nivel >= m.costos.length, costo = m.costos[nivel];
+    const div = document.createElement('div'); div.className = 'mejora';
+    const t = document.createElement('strong'); t.textContent = m.n;
+    const s = document.createElement('small'); s.textContent = m.d(m.valores[nivel]) + (max ? '' : ' → ' + m.d(m.valores[nivel + 1]).replace(/^\D+/, ''));
+    const barras = document.createElement('div'); barras.className = 'barras';
+    m.valores.forEach((_, i) => { const x = document.createElement('i'); if (i <= nivel) x.className = 'on'; barras.append(x); });
+    s.append(barras);
+    const b = document.createElement('button');
+    b.textContent = max ? 'MÁX' : '● ' + costo; b.disabled = max || datos.monedas < costo;
+    b.onclick = () => { activarAudio(); if (datos.monedas < costo) return; datos.monedas -= costo; datos[m.id]++; datos.guardar(); acorde([523,659,784,1047]); refrescar(); tienda(); };
+    div.append(t, b, s); c.append(div);
+  }
+  refrescar(); mostrarCapa('tienda');
+}
+
+function actualizar(dt){
+  reloj += dt; M.particulas(dt);
+  for (const p of J.peces) {
+    if (p.atrapado) continue;
+    p.golpe = Math.max(0, p.golpe - dt);
+    p.x += p.dir*p.v*dt*(p.golpe > 0 ? 3 : 1);
+    if (p.x < -30) p.x = W + 30; if (p.x > W + 30) p.x = -30;
+  }
+  if (J.estado === 'menu') { J.camY = -L.VH*.45; return; }
+  J.x += (J.xObj - J.x)*Math.min(1, dt*14);
+  if (J.estado === 'bajando') {
+    J.vel = Math.min(250, J.vel + 400*dt); J.y += J.vel*dt; J.profMax = Math.max(J.profMax, J.y);
+    if (J.y >= J.max) { J.y = J.max; M.flotar(J.x, J.y - 30, '¡Fin del hilo!', '#fff', 18); empezarSubida(); }
+    for (const p of J.peces) {
+      if (p.golpe > 0 || Math.abs(p.y - J.y) > 40 || Math.hypot(p.x - J.x, p.y - J.y) > p.e.t + 7) continue;
+      if (J.escudos > 0) {
+        J.escudos--; p.golpe = 1.2; p.dir = p.x < J.x ? -1 : 1;
+        M.estallar(J.x, J.y, '#7fe3ff', 12, 4); tono(500, 250, .15, 'triangle', .15); vibrar(25);
+        M.flotar(J.x, J.y - 26, '¡Coraza!', '#7fe3ff', 16);
+      } else { M.flotar(J.x, J.y - 26, '¡Ups! A subir', '#fff', 18); vibrar(30); empezarSubida(); break; }
+    }
+  } else if (J.estado === 'pausa') {
+    if ((J.pausa -= dt) <= 0) { J.estado = 'subiendo'; J.vel = 0; }
+  } else if (J.estado === 'subiendo') {
+    J.vel = Math.min(340, J.vel + 500*dt); J.y -= J.vel*dt;
+    for (const p of J.peces) {
+      if (p.atrapado || Math.abs(p.y - J.y) > 40 || Math.hypot(p.x - J.x, p.y - J.y) > p.e.t + 9) continue;
+      if (p.e.medusa) {
+        if (p.golpe > 0) continue;
+        p.golpe = 1.5;
+        const perdidos = Math.min(2, J.capturas.length);
+        for (let i=0;i<perdidos;i++) { const q = J.capturas.pop(); q.atrapado = false; q.y = J.y + 30; q.golpe = 2; q.mesh.rotation.set(0, 0, 0); q.mesh.scale.setScalar(1); M.estallar(J.x, J.y, q.e.c, 6, 4); }
+        M.flotar(J.x, J.y + 30, perdidos ? `¡Medusa! −${perdidos}` : '¡Medusa!', '#ff9ad5', 18);
+        tono(200, 80, .3, 'sawtooth', .12); vibrar([40,30,40]);
+        continue;
+      }
+      if (J.capturas.length >= J.cap) continue;
+      p.atrapado = true; J.capturas.push(p);
+      const f = 520*Math.pow(1.06, Math.min(J.capturas.length, 14)); tono(f, f*1.3, .08, 'square', .07);
+      M.estallar(p.x, p.y, '#ffffff', 6, 3);
+      if (J.capturas.length === J.cap) { M.flotar(J.x, J.y + 34, '¡Red llena!', '#ffd23f', 18); acorde([660,880], .1, 'triangle', .1); }
+    }
+    if (J.y <= 0) { J.y = 0; llegar(); }
+  } else if (J.estado === 'superficie') {
+    J.t += dt;
+    for (const v of J.volando) { v.vy += 900*dt; v.x += v.vx*dt; v.y += v.vy*dt; v.rot += v.vx*.02*dt; }
+    if (J.t > 1.6) resumen();
+  }
+  const obj = J.estado === 'bajando' ? J.y - L.VH*.3 : (J.estado === 'superficie' || J.estado === 'resumen') ? -L.VH*.45 : J.y - L.VH*.66;
+  J.camY += (obj - J.camY)*Math.min(1, dt*4);
+  hud();
+}
+function sincronizar(){
+  const cam = J.camY, VH = L.VH, centro = cam + VH/2, m = Math.max(0, centro/PXM);
+  M.camara(centro);
+  // agua, niebla y luces según la profundidad
+  M.degradado(aHex(agua((cam + VH*.1)/PXM)), aHex(agua((cam + VH)/PXM)));
+  const cAgua = new THREE.Color(aHex(agua(m))), d = M.camera.position.z, osc = limitar((m - 60)/380, 0, 1);
+  M.scene.fog.color.copy(cAgua); M.scene.fog.near = d - 4 + (1 - osc)*80; M.scene.fog.far = d + 10 + (1 - osc)*300;
+  M.hemi.intensity = 1.6 - osc*1.35; M.sol.intensity = 2.2*(1 - osc);
+  cielo.visible = solM.visible = cam < 40;
+  const hookV = J.estado !== 'menu' && J.estado !== 'resumen';
+  for (const p of J.peces) {
+    const g = p.mesh;
+    if (p.atrapado) {
+      const i = J.capturas.indexOf(p);
+      if (J.estado === 'superficie') { const v = J.volando.find(q => q.p === p); if (v) { M.pos(g, v.x, v.y, 0); g.rotation.z = v.rot; } }
+      else { g.visible = i >= J.capturas.length - 6; M.pos(g, J.x + (i%2 ? 7 : -7), J.y + 22 + (i % 6)*9, .3); g.rotation.set(0, 0, -Math.PI/2); g.scale.setScalar(.6); }
+      continue;
+    }
+    const vis = p.y > cam - 60 && p.y < cam + VH + 60;
+    g.visible = vis && !(p.golpe > 0 && !p.e.medusa && Math.floor(reloj*14)%2);
+    if (!vis) continue;
+    M.pos(g, p.x, p.y + Math.sin(reloj*2 + p.fase)*4, p.z);
+    if (g.userData.medusa) g.scale.set(1, 1 + Math.sin(reloj*4 + p.fase)*.15, 1); else { g.scale.set(1, 1, 1); g.rotation.y = p.dir > 0 ? 0 : Math.PI; g.rotation.z = Math.sin(reloj*6 + p.fase)*.08; }
+  }
+  anzuelo.visible = hilo.visible = hookV;
+  if (hookV) {
+    M.pos(anzuelo, J.x, J.y, .3);
+    escudo.visible = J.estado === 'bajando' && J.escudos > 0;
+    linterna.intensity = osc*30;
+    const pos = hilo.geometry.attributes.position; const a = barco.position.clone().add(punta), b = anzuelo.position.clone().add(new THREE.Vector3(0, .7, 0));
+    pos.setXYZ(0, a.x, a.y, a.z); pos.setXYZ(1, b.x, b.y, b.z); pos.needsUpdate = true; hilo.geometry.computeBoundingSphere();
+  }
+  M.pos(barco, W/2 - 20, -4, 0); barco.rotation.z = Math.sin(reloj*1.5)*.04; barco.position.y += Math.sin(reloj*2)*.06;
+  limite.visible = J.estado !== 'menu'; M.pos(limite, W/2, J.max + 20, 0);
+}
+function dibujar(dt){
+  sincronizar(); M.render();
+  ctx.clearRect(0, 0, W, L.VH);
+  for (let m = 50; m <= 700; m += 50) {
+    const s = M.proyectar(0, m*PXM); if (s.y < -10 || s.y > L.VH + 10) continue;
+    ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.fillRect(0, s.y, 18, 2);
+    ctx.font = `800 11px ${FUENTE}`; ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.fillText(m + ' m', 4, s.y - 7);
+  }
+  M.textos(ctx, dt);
+  if (J.estado === 'bajando' && J.y < 300) texto(ctx, 'Desliza para esquivar', W/2, L.VH*.75, 20, '#fff', '#0d3a6b');
+  if (J.estado === 'subiendo' && J.capturas.length === 0 && J.y > J.max - 300) texto(ctx, '¡Ahora atrápalos!', W/2, L.VH*.2, 22, '#ffd23f', '#0d3a6b');
+}
+
+L.lienzo.addEventListener('pointerdown', e => {
+  e.preventDefault(); activarAudio();
+  const p = L.punto(e); arrastre = {id:e.pointerId, x0:p.x, h0:J.xObj};
+  try { L.lienzo.setPointerCapture(e.pointerId); } catch (err) {}
+});
+L.lienzo.addEventListener('pointermove', e => {
+  if (!arrastre || e.pointerId !== arrastre.id) return;
+  J.xObj = limitar(arrastre.h0 + (L.punto(e).x - arrastre.x0)*1.25, 16, W - 16);
+});
+L.lienzo.addEventListener('pointerup', () => arrastre = null);
+L.lienzo.addEventListener('pointercancel', () => arrastre = null);
+$('btnJugar').onclick = $('btnOtra').onclick = $('btnPescarTienda').onclick = jugar;
+$('btnTienda').onclick = $('btnMejoras').onclick = tienda;
+$('btnVolver').onclick = demo;
+
+demo();
+iniciarBucle(dt => { actualizar(dt); dibujar(dt); });
+window.__juego = {L, get J(){ return J; }, jugar, actualizar, datos, tienda};
+</script>
+</body>
+</html>
